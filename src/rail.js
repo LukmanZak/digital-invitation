@@ -15,7 +15,7 @@ export function createRail(ids, holds = []) {
   els.forEach((el) => ro.observe(el));
   window.addEventListener('load', measure);
   window.addEventListener('resize', measure);
-  const hold = (i) => (holds[i] == null ? 0.12 : holds[i]);
+  const hold = (i) => (holds[i] == null ? 0.24 : holds[i]);
 
   return {
     count: els.length,

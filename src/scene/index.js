@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CSS3DRenderer } from 'three/examples/jsm/renderers/CSS3DRenderer.js';
+import { createEnvMap } from './materials.js';
 import { FOG, buildWorld } from './world.js';
 import { buildCastle } from './castle.js';
 import { buildHall } from './hall.js';
@@ -10,9 +11,13 @@ import { HALL } from './layout.js';
 import { STOPS, BOARDS, idx } from './stops.js';
 import { smoothstep, lerp } from './util.js';
 
-const I_BISM = idx('bism'), I_GREET = idx('greet'), I_DOOR = idx('door'), I_EXIT = idx('exit'), I_REENTER = idx('reenter'), I_END = idx('end'), I_THANKS = idx('thanks');
+const I_BISM = idx('bism');
+const I_GREET = idx('greet');
+const I_DOOR = idx('door');
+const I_EXIT = idx('exit');
+const I_REENTER = idx('reenter');
 
-/** 1 inside the hall, 0 outside, smooth across the doors (distance to the interior box, shrunk a little). */
+/** 1 inside the hall, 0 outside, smooth across the doors. */
 function insideness(p) {
   const m = 1.5, dx = Math.max(Math.abs(p.x) - (HALL.W - m), 0);
   const dz = p.z > HALL.Z0 - m ? p.z - (HALL.Z0 - m) : (p.z < HALL.Z1 + m ? (HALL.Z1 + m) - p.z : 0);
@@ -20,24 +25,38 @@ function insideness(p) {
 }
 
 export function createScene(canvas, quality, hooks = {}) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !quality.mobile, alpha: true, powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: !quality.mobile,
+    alpha: true,
+    powerPreference: 'high-performance',
+  });
   renderer.setPixelRatio(quality.dpr);
-  renderer.setClearColor(0x000000, 0);                 // transparent: the HTML boards show through the "holes"
+  renderer.setClearColor(0x000000, 0);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  // Cinematic filmic tone mapping for realistic golden-hour highlights & rich shadows
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.06;
 
-  // HTML layer, rendered behind the canvas with the same camera
+  // HTML layer rendered behind the canvas with the same camera
   const css = new CSS3DRenderer();
   css.domElement.id = 'css3d';
   canvas.parentElement.insertBefore(css.domElement, canvas);
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(FOG, 30, 190);
+  scene.fog = new THREE.Fog(FOG, 32, 195);
+  // Lightweight procedural golden-hour studio environment map (realistic marble & brass reflections)
+  scene.environment = createEnvMap(renderer);
 
   const camera = new THREE.PerspectiveCamera(56, 1, 0.1, 800);
 
-  const hemi = new THREE.HemisphereLight(0xfff3e6, 0xdccdb0, 2.4);
-  const sun = new THREE.DirectionalLight(0xffe0bd, 2.4); sun.position.set(-40, 50, 50);
-  scene.add(hemi, sun);
+  // Golden-hour outdoor / warm candlelit indoor lighting rig
+  const hemi = new THREE.HemisphereLight(0xfff4e2, 0xb8a384, 1.45);
+  const sun = new THREE.DirectionalLight(0xffdca8, 2.3);
+  sun.position.set(-45, 42, -90);
+  const fill = new THREE.DirectionalLight(0xdce6f2, 0.55);
+  fill.position.set(40, 30, 60);
+  scene.add(hemi, sun, fill);
 
   const world = buildWorld(quality);
   const castle = buildCastle(quality);
@@ -50,14 +69,9 @@ export function createScene(canvas, quality, hooks = {}) {
 
   const N = STOPS.length - 1;
   let posCurve = null, lookCurve = null, curveSig = '';
+  let rest = [];
 
-  /**
-   * Camera rests. Stops with a board are framed from the board itself: the camera stands on the board's normal, looking
-   * straight at its centre, at the distance where the board fills ~95% of the screen (width or height, whichever is
-   * the limit). So on a phone the board is not "seen from afar": it is zoomed in until it is the screen.
-   * Other stops keep the hand-placed pos / look from stops.js.
-   */
-  const FILL = 0.95;
+  const FILL = 0.94;
   function framing() {
     const tn = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
     return STOPS.map((st) => {
@@ -66,9 +80,13 @@ export function createScene(canvas, quality, hooks = {}) {
       if (!it) return { pos: st.pos, look: st.look };
       const d = BOARDS[id], c = d.pos;
       const dist = Math.max(3.2, (d.w / 2 / FILL) / (tn * camera.aspect), (it.h / 2 / FILL) / tn);
-      return { pos: [c[0] + Math.sin(d.rotY) * dist, c[1], c[2] + Math.cos(d.rotY) * dist], look: [c[0], c[1], c[2]] };
+      return {
+        pos: [c[0] + Math.sin(d.rotY) * dist, c[1], c[2] + Math.cos(d.rotY) * dist],
+        look: [c[0], c[1], c[2]],
+      };
     });
   }
+
   function rebuildCurves(force) {
     const sig = camera.aspect.toFixed(3) + '|' + camera.fov + '|' + boards.items.map((b) => b.h.toFixed(2)).join(',');
     if (!force && sig === curveSig) return;
@@ -77,9 +95,10 @@ export function createScene(canvas, quality, hooks = {}) {
     posCurve = new THREE.CatmullRomCurve3(rest.map((r) => new THREE.Vector3(...r.pos)), false, 'centripetal');
     lookCurve = new THREE.CatmullRomCurve3(rest.map((r) => new THREE.Vector3(...r.look)), false, 'centripetal');
   }
-  let rest = [];
 
-  const interiorFog = new THREE.Color(0xf3e6cf), outdoorHemi = new THREE.Color(0xfff3e6), indoorHemi = new THREE.Color(0xffe6c4);
+  const interiorFog = new THREE.Color(0xefe1ca);
+  const outdoorHemi = new THREE.Color(0xfff4e2);
+  const indoorHemi = new THREE.Color(0xffe1b5);
   const tmpP = new THREE.Vector3(), tmpL = new THREE.Vector3();
   const state = { s: 0, inside: 0, gate: 0, door: 0, w: 1, h: 1 };
   let motion = 1;
@@ -94,7 +113,6 @@ export function createScene(canvas, quality, hooks = {}) {
     particles.resize(h * quality.dpr, camera.fov);
   }
 
-  // lay the boards out once so their real heights are known (the browser measures them); then hide them until needed
   setSize(window.innerWidth, window.innerHeight);
   boards.measure();
   css.render(boards.cssScene, camera);
@@ -102,26 +120,39 @@ export function createScene(canvas, quality, hooks = {}) {
   boards.items.forEach((it) => { it.css.visible = false; });
   rebuildCurves(true);
 
-  /** s: fractional stop index. The camera follows the scroll curve only: no pointer parallax, so it stays steady. */
   function render(s, t) {
     state.s = s;
     rebuildCurves();
     const u = Math.min(1, Math.max(0, s / N));
-    posCurve.getPoint(u, tmpP); lookCurve.getPoint(u, tmpL);
-    camera.position.copy(tmpP); camera.lookAt(tmpL);
+    posCurve.getPoint(u, tmpP);
+    lookCurve.getPoint(u, tmpL);
+
+    // Subtle cinematic handheld drift on scenic stops; damped to 0 when reading a board so text stays rock-steady
+    const maxBoardW = boards.items.reduce((m, b) => Math.max(m, b.weight), 0);
+    const sway = motion * (1 - smoothstep(0.05, 0.45, maxBoardW));
+    if (sway > 0.001) {
+      tmpP.x += Math.sin(t * 0.45) * 0.14 * sway;
+      tmpP.y += Math.cos(t * 0.35) * 0.07 * sway;
+    }
+
+    camera.position.copy(tmpP);
+    camera.lookAt(tmpL);
     camera.updateMatrixWorld();
 
     state.inside = insideness(tmpP);
-    // the hall interior (hundreds of draw calls) only exists for the camera once it is at the hall door or beyond;
-    // before that the door is shut and walls hide it anyway
     hall.interior.visible = tmpP.z < -18 || state.door > 0.02;
     state.gate = smoothstep(I_BISM + 0.1, I_BISM + 0.9, s);
     state.door = smoothstep(I_GREET + 0.3, I_DOOR, s);
+
     const k = state.inside;
-    hemi.intensity = lerp(2.4, 2.1, k); hemi.color.copy(outdoorHemi).lerp(indoorHemi, k);
-    sun.intensity = lerp(2.4, 0.05, k);
+    hemi.intensity = lerp(1.45, 1.55, k);
+    hemi.color.copy(outdoorHemi).lerp(indoorHemi, k);
+    sun.intensity = lerp(2.3, 0.28, k);
+    fill.intensity = lerp(0.55, 0.18, k);
+    renderer.toneMappingExposure = lerp(1.06, 1.12, k);
     scene.fog.color.copy(FOG).lerp(interiorFog, k);
-    scene.fog.near = lerp(30, 18, k); scene.fog.far = lerp(190, 95, k);
+    scene.fog.near = lerp(34, 20, k);
+    scene.fog.far = lerp(200, 105, k);
 
     world.update(t, camera);
     castle.update(t, state.gate, state.door);
@@ -129,29 +160,32 @@ export function createScene(canvas, quality, hooks = {}) {
     particles.update(t, camera, k);
     boards.update(s, camera.position);
     garden.setProgress(smoothstep(I_EXIT + 0.4, I_REENTER - 0.6, s));
+
     renderer.render(scene, camera);
     css.render(boards.cssScene, camera);
   }
 
-  /* tapping a framed photo in 3D */
+  /* Tapping a framed photo in 3D */
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
   function pick(clientX, clientY) {
     const r = canvas.getBoundingClientRect();
     ndc.set(((clientX - r.left) / r.width) * 2 - 1, -(((clientY - r.top) / r.height) * 2 - 1));
     ray.setFromCamera(ndc, camera);
-    const hit = ray.intersectObjects(hotspots, false).find((h) => { let o = h.object; while (o) { if (!o.visible) return false; o = o.parent; } return true; });
+    const hit = ray.intersectObjects(hotspots, false).find((h) => {
+      let o = h.object;
+      while (o) { if (!o.visible) return false; o = o.parent; }
+      return true;
+    });
     return hit && hit.distance < 22 ? hit.object.userData : null;
   }
 
-  /**
-   * Dev check: from every stop, is the centre and each corner of its board / sign visible (no other object in the way)?
-   * Returns the blocked ones with what blocks them. Used for QA; not called at runtime.
-   */
   function checkVisibility() {
     scene.updateMatrixWorld(true);
     const rc = new THREE.Raycaster(), report = [];
     const solid = [];
-    scene.traverse((o) => { if (o.isMesh && !o.isSprite && o.renderOrder >= 0 && o.material && o.material.fog !== false && !(o.parent === boards.glGroup)) solid.push(o); });
+    scene.traverse((o) => {
+      if (o.isMesh && !o.isSprite && o.renderOrder >= 0 && o.material && o.material.fog !== false && !(o.parent === boards.glGroup)) solid.push(o);
+    });
     const skip = new Set(); boards.glGroup.traverse((o) => skip.add(o));
     const blockers = solid.filter((o) => !skip.has(o));
     const test = (label, from, targets, ignore) => {
@@ -164,26 +198,25 @@ export function createScene(canvas, quality, hooks = {}) {
       });
       report.push({ id: label, ok: !blocked.length, blocked });
     };
-    // boards
     STOPS.forEach((st) => (st.boards || []).forEach((id) => {
       const it = boards.items.find((b) => b.id === id); if (!it) return;
       const d = BOARDS[id], w = d.w, h = it.h, c = new THREE.Vector3(...d.pos);
       const right = new THREE.Vector3(Math.cos(d.rotY), 0, -Math.sin(d.rotY));
-      const pts = [c.clone()]; for (const [sx, sy] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) pts.push(c.clone().addScaledVector(right, sx * w * 0.45).add(new THREE.Vector3(0, sy * h * 0.45, 0)));
+      const pts = [c.clone()];
+      for (const [sx, sy] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) pts.push(c.clone().addScaledVector(right, sx * w * 0.45).add(new THREE.Vector3(0, sy * h * 0.45, 0)));
       test('board:' + id, new THREE.Vector3(...rest[STOPS.indexOf(st)].pos), pts, (o) => o.userData && o.userData.allow);
     }));
-    // story signs
     hotspots.filter((hs) => hs.userData.kind === 'story').forEach((hs) => {
       const st = STOPS.find((x) => x.journey === hs.userData.i); if (!st) return;
-      const c = hs.getWorldPosition(new THREE.Vector3()), n = new THREE.Vector3(0, 0, 1).applyQuaternion(hs.getWorldQuaternion(new THREE.Quaternion()));
+      const c = hs.getWorldPosition(new THREE.Vector3());
       const right = new THREE.Vector3(1, 0, 0).applyQuaternion(hs.getWorldQuaternion(new THREE.Quaternion())), h = 3.4 * 1450 / 1024;
-      const pts = [c.clone()]; for (const [sx, sy] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) pts.push(c.clone().addScaledVector(right, sx * 1.5).add(new THREE.Vector3(0, sy * h * 0.45, 0)));
+      const pts = [c.clone()];
+      for (const [sx, sy] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) pts.push(c.clone().addScaledVector(right, sx * 1.5).add(new THREE.Vector3(0, sy * h * 0.45, 0)));
       test('sign:' + hs.userData.i, new THREE.Vector3(...st.pos), pts, (o) => o === hs || o.parent === hs.parent);
     });
     return report;
   }
 
-  /** Dev check: sample the camera path; list samples that sit inside a wall slab (outside a door opening). */
   function checkCameraPath(samples = 400) {
     const bad = [], p = new THREE.Vector3(), W = HALL.W;
     for (let i = 0; i <= samples; i++) {
@@ -197,7 +230,6 @@ export function createScene(canvas, quality, hooks = {}) {
     return bad;
   }
 
-  /** Dev check: the inside factor along the camera path, to confirm it changes smoothly through the doors. */
   function insideProfile(samples = 200) {
     const p = new THREE.Vector3(), out = [];
     for (let i = 0; i <= samples; i++) { posCurve.getPoint(i / samples, p); out.push(+insideness(p).toFixed(2)); }

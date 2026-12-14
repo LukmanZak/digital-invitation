@@ -58,8 +58,17 @@ async function boot() {
   const quality = detectQuality();
   if (quality.low) root.classList.add('low');
 
-  // names on the 3D signs are drawn on a canvas, so the font has to be ready first
-  try { await Promise.race([document.fonts.load('48px Marelle'), new Promise((r) => setTimeout(r, 1800))]); } catch (e) { /* ignore */ }
+  // names and editorial titles on the 3D signs are drawn on a canvas, so fonts have to be ready first
+  try {
+    await Promise.race([
+      Promise.all([
+        document.fonts.load('48px Marelle'),
+        document.fonts.load('600 48px "Cormorant Garamond"'),
+        document.fonts.load('italic 600 48px "Cormorant Garamond"'),
+      ]),
+      new Promise((r) => setTimeout(r, 1800)),
+    ]);
+  } catch (e) { /* ignore */ }
 
   const { createScene } = await import('./scene/index.js');
   const canvas = document.getElementById('gl');

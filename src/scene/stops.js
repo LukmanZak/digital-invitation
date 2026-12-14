@@ -56,7 +56,7 @@ export const STOPS = [
  */
 export const BOARDS = {
   wof:   { w: 4.4, pos: [-3.4, 4.3, 36],     rotY: 0.3,           mount: 'poles' },
-  bism:  { w: 4.0, pos: [0, 3.9, 0.16],      rotY: 0,             mount: 'door' },
+  bism:  { w: 4.0, pos: [0, 3.9, 2.35],      rotY: 0,             mount: 'door' },
   greet: { w: 4.2, pos: [-4.8, 3.9, -14.5],  rotY: 0.76,          mount: 'poles' },
   event: { w: 3.8, pos: [-7.9, 4.4, -39],    rotY: Math.PI / 2,   mount: 'wall' },
   count: { w: 3.4, pos: [-7.9, 4.4, -45],    rotY: Math.PI / 2,   mount: 'wall' },
